@@ -24,10 +24,10 @@ jobs:
         luarocks install luacov-reporter-lcov
 
     - name: install code quality tools
-      uses: Roblox/setup-foreman@v1
+      uses: Roblox/setup-foreman@v3
       with:
-        version: "^1.0.1"
         token: ${{ secrets.GITHUB_TOKEN }}
+        allow-external-github-orgs: true
 
     - name: run darklua
       run: |

@@ -5,3 +5,4 @@ stylua = { source = "JohnnyMorganz/StyLua", version = "=0.18.1" }
 luau-lsp = { source = "JohnnyMorganz/luau-lsp", version = "=1.23.0" }
 wally = { source = "UpliftGames/wally", version = "=0.3.2" }
 darklua = { source = "seaofvoices/darklua", version = "=0.10.2"}
+lute = { source = "luau-lang/lute", version = "=1.0.1-nightly.20261117" }
