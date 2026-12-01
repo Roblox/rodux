@@ -2,6 +2,9 @@
 
 ## Unreleased Changes
 
+## 3.3.1 (2026-12-01)
+* Let a store that nothing else references be garbage collected without `destruct()`: its flush connection now references it weakly. Pending changes still fire `changed` first ([#104](https://github.com/Roblox/rodux/pull/104))
+
 ## 3.3.0 (2024-11-19)
 * Add flag around change to only call traceback() in connection listeners in `__DEV__` ([#98](https://github.com/Roblox/rodux/pull/98))
 * Only call traceback() in connection listeners in `__DEV__` ([#78](https://github.com/Roblox/rodux/pull/78))
