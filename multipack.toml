@@ -1,3 +1,6 @@
 # If present, use pkg.luau in the repo to publish.
 [lpm]
 publish_to = true
+
+[rotriever]
+publish_to = true
