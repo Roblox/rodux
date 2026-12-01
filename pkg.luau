@@ -2,7 +2,7 @@ return {
 	registry = "https://apis.simulprod.com/luau-package-manager",
 	package = {
 		name = "rodux",
-		version = "3.3.0",
+		version = "3.3.1",
 		content_root = "src",
 		files = {
 			"!**/*.spec.lua",

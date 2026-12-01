@@ -3,5 +3,5 @@ name = "Rodux"
 authors = ["Roblox"]
 license = "Apache-2.0"
 content_root = "src"
-version = "3.3.0"
+version = "3.3.1"
 repository = "https://github.com/Roblox/rodux"
