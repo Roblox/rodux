@@ -2,6 +2,9 @@
 
 ## Unreleased Changes
 
+## 3.3.2 (2026-12-02)
+* Put the 3.3.1 weak flush connection behind `FFlagRoduxWeakFlushConnection`, off by default. With the flag off, stores behave as in 3.3.0
+
 ## 3.3.1 (2026-12-01)
 * Let a store that nothing else references be garbage collected without `destruct()`: its flush connection now references it weakly. Pending changes still fire `changed` first ([#104](https://github.com/Roblox/rodux/pull/104))
 
