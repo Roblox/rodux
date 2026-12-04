@@ -3,6 +3,12 @@ local RunService = game:GetService("RunService")
 local Signal = require(script.Parent.Signal)
 local NoYield = require(script.Parent.NoYield)
 
+local _, FFlagRoduxWeakFlushConnection = xpcall(function()
+	return game:DefineFastFlag("RoduxWeakFlushConnection", false)
+end, function()
+	return true
+end)
+
 local ACTION_LOG_LENGTH = 3
 
 local rethrowErrorReporter = {
@@ -29,6 +35,9 @@ local storesPendingFlush = {}
 -- sync with what event we listen to for dispatching the Changed event.
 -- It may not be Heartbeat in the future.
 Store._flushEvent = RunService.Heartbeat
+
+-- Exposed so the tests can cover both values of FFlagRoduxWeakFlushConnection.
+Store._weakFlushConnection = FFlagRoduxWeakFlushConnection
 
 Store.__index = Store
 
@@ -101,17 +110,24 @@ function Store.new(reducer, initialState, middlewares, errorReporter, devtools)
 
 	setmetatable(self, Store)
 
-	local weakSelf = setmetatable({ store = self }, { __mode = "v" })
-	local connection
-	connection = self._flushEvent:Connect(function()
-		local store = weakSelf.store
-		if store == nil then
-			connection:Disconnect()
-			return
-		end
-		store:flush()
-	end)
-	table.insert(self._connections, connection)
+	if Store._weakFlushConnection then
+		local weakSelf = setmetatable({ store = self }, { __mode = "v" })
+		local connection
+		connection = self._flushEvent:Connect(function()
+			local store = weakSelf.store
+			if store == nil then
+				connection:Disconnect()
+				return
+			end
+			store:flush()
+		end)
+		table.insert(self._connections, connection)
+	else
+		local connection = self._flushEvent:Connect(function()
+			self:flush()
+		end)
+		table.insert(self._connections, connection)
+	end
 
 	if middlewares then
 		local unboundDispatch = self.dispatch
@@ -175,7 +191,7 @@ function Store:dispatch(action)
 		self._state = self._reducer(self._state, action)
 		self._mutatedSinceFlush = true
 		-- A destructed store never flushes, so holding it would leak it.
-		if self._connections ~= nil then
+		if Store._weakFlushConnection and self._connections ~= nil then
 			storesPendingFlush[self] = true
 		end
 	end)

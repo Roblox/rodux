@@ -630,14 +630,17 @@ return function()
 			return event
 		end
 
-		local function withMockFlushEvent(callback)
+		local function withMockFlushEvent(weakFlushConnection, callback)
 			local flushEvent = Store._flushEvent
+			local previousWeakFlushConnection = Store._weakFlushConnection
 			local mockFlushEvent = createMockFlushEvent()
 			Store._flushEvent = mockFlushEvent
+			Store._weakFlushConnection = weakFlushConnection
 
 			local ok, result = pcall(callback, mockFlushEvent)
 
 			Store._flushEvent = flushEvent
+			Store._weakFlushConnection = previousWeakFlushConnection
 			if not ok then
 				error(result, 0)
 			end
@@ -675,7 +678,7 @@ return function()
 		end
 
 		it("should let an unreferenced store be collected", function()
-			withMockFlushEvent(function()
+			withMockFlushEvent(true, function()
 				local weakValues = setmetatable({}, { __mode = "v" })
 				createUnreferencedStore(weakValues)
 
@@ -686,7 +689,7 @@ return function()
 		end)
 
 		it("should disconnect once its store is collected", function()
-			withMockFlushEvent(function(flushEvent)
+			withMockFlushEvent(true, function(flushEvent)
 				local weakValues = setmetatable({}, { __mode = "v" })
 				createUnreferencedStore(weakValues)
 				expect(flushEvent.connectionCount).to.equal(1)
@@ -699,7 +702,7 @@ return function()
 		end)
 
 		it("should flush an unreferenced store's pending dispatch", function()
-			withMockFlushEvent(function(flushEvent)
+			withMockFlushEvent(true, function(flushEvent)
 				local weakValues = setmetatable({}, { __mode = "v" })
 				local changedCount = 0
 				createUnreferencedStore(weakValues, function(store)
@@ -724,7 +727,7 @@ return function()
 		end)
 
 		it("should not hold a destructed store that is dispatched to", function()
-			withMockFlushEvent(function()
+			withMockFlushEvent(true, function()
 				local weakValues = setmetatable({}, { __mode = "v" })
 				createUnreferencedStore(weakValues, function(store)
 					store:destruct()
@@ -734,6 +737,37 @@ return function()
 				collectGarbage(weakValues)
 
 				expect(weakValues.store).to.equal(nil)
+			end)
+		end)
+
+		describe("with FFlagRoduxWeakFlushConnection off", function()
+			it("should keep an unreferenced store alive and connected", function()
+				withMockFlushEvent(false, function(flushEvent)
+					local weakValues = setmetatable({}, { __mode = "v" })
+					createUnreferencedStore(weakValues)
+
+					collectGarbage(weakValues)
+					flushEvent:fire()
+
+					expect(weakValues.store).never.to.equal(nil)
+					expect(flushEvent.connectionCount).to.equal(1)
+				end)
+			end)
+
+			it("should fire changed on the next flush event", function()
+				withMockFlushEvent(false, function(flushEvent)
+					local store = Store.new(reducer, 0)
+					local changedCount = 0
+					store.changed:connect(function()
+						changedCount = changedCount + 1
+					end)
+					store:dispatch({ type = "SomeAction" })
+
+					flushEvent:fire()
+
+					expect(changedCount).to.equal(1)
+					store:destruct()
+				end)
 			end)
 		end)
 	end)
