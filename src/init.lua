@@ -1,11 +1,5 @@
 --!strict
-local Store = require(script.Store)
-local createReducer = require(script.createReducer)
-local combineReducers = require(script.combineReducers)
-local makeActionCreator = require(script.makeActionCreator)
-local loggerMiddleware = require(script.loggerMiddleware)
-local thunkMiddleware = require(script.thunkMiddleware)
-local makeThunkMiddleware = require(script.makeThunkMiddleware)
+local FFlagRoduxPerfOptimizations = require(script.FFlagRoduxPerfOptimizations)
 
 local actions = require(script.types.actions)
 local reducers = require(script.types.reducers)
@@ -22,6 +16,26 @@ export type Store<State = any> = store.Store<State>
 
 export type ThunkAction<ReturnType, State = any> = thunks.ThunkAction<ReturnType, State>
 export type ThunkfulStore<State = any> = thunks.ThunkfulStore<State>
+
+local Store = if FFlagRoduxPerfOptimizations then require(script.optimized.Store) else require(script.Store)
+local createReducer = if FFlagRoduxPerfOptimizations
+	then require(script.optimized.createReducer)
+	else require(script.createReducer)
+local combineReducers = if FFlagRoduxPerfOptimizations
+	then require(script.optimized.combineReducers)
+	else require(script.combineReducers)
+local makeActionCreator = if FFlagRoduxPerfOptimizations
+	then require(script.optimized.makeActionCreator)
+	else require(script.makeActionCreator)
+local loggerMiddleware = if FFlagRoduxPerfOptimizations
+	then require(script.optimized.loggerMiddleware)
+	else require(script.loggerMiddleware)
+local thunkMiddleware = if FFlagRoduxPerfOptimizations
+	then require(script.optimized.thunkMiddleware)
+	else require(script.thunkMiddleware)
+local makeThunkMiddleware = if FFlagRoduxPerfOptimizations
+	then require(script.optimized.makeThunkMiddleware)
+	else require(script.makeThunkMiddleware)
 
 return {
 	Store = Store,
