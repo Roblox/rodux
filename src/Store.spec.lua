@@ -587,6 +587,26 @@ return function()
 
 			store:destruct()
 		end)
+
+		it("should still invoke a monkey-patched _flushHandler when there are no listeners", function()
+			local store = Store.new(function(state)
+				return (state or 0) + 1
+			end)
+
+			local customCalled = 0
+			local original = store._flushHandler
+			store._flushHandler = function(state)
+				customCalled = customCalled + 1
+				original(state)
+			end
+
+			store:dispatch({ type = "inc" })
+			store:flush()
+
+			expect(customCalled).to.equal(1)
+
+			store:destruct()
+		end)
 	end)
 
 	describe("flush connection", function()

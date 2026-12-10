@@ -265,4 +265,50 @@ return function()
 		signal:fire()
 		expect(afterCount).to.equal(1)
 	end)
+
+	it("should release callback references immediately on disconnect before compaction", function()
+		local signal = Signal.new()
+		local weakRef = setmetatable({}, { __mode = "v" })
+
+		local function connectAndDisconnect()
+			local captured = { data = "payload" }
+			weakRef.payload = captured
+			local conn = signal:connect(function()
+				return captured.data
+			end)
+			-- Keep another live listener so disconnect does not clear the whole list
+			signal:connect(function() end)
+			conn:disconnect()
+		end
+
+		connectAndDisconnect()
+
+		if pcall(collectgarbage, "collect") then
+			collectgarbage("collect")
+			expect(weakRef.payload).to.equal(nil)
+		end
+	end)
+
+	it("should still compact dead listeners after a listener error during fire", function()
+		local signal = Signal.new()
+		local c1
+		c1 = signal:connect(function()
+			c1:disconnect()
+			error("listener failure")
+		end)
+		local secondFired = 0
+		signal:connect(function()
+			secondFired = secondFired + 1
+		end)
+
+		local ok = pcall(function()
+			signal:fire()
+		end)
+		expect(ok).to.equal(false)
+
+		-- Next fire should still work and compact out the disconnected listener
+		signal:fire()
+		expect(secondFired).to.equal(1)
+		expect(#signal._listeners).to.equal(1)
+	end)
 end

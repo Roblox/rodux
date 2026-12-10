@@ -72,9 +72,11 @@ function Store.new(reducer, initialState, middlewares, errorReporter, devtools)
 	self.changed = Signal.new(self)
 
 	self._reducer = reducer
-	self._flushHandler = function(state)
+	local defaultFlushHandler = function(state)
 		self.changed:fire(state, self._lastState)
 	end
+	self._defaultFlushHandler = defaultFlushHandler
+	self._flushHandler = defaultFlushHandler
 
 	if devtools then
 		self._devtools = devtools
@@ -162,7 +164,7 @@ end
 	changes, but not necessarily on every Dispatch.
 ]]
 function Store:dispatch(action)
-	if typeof(action) ~= "table" then
+	if type(action) ~= "table" then
 		error(("Actions must be tables. " .. "Use custom middleware for %q actions."):format(typeof(action)), 2)
 	end
 
@@ -219,6 +221,11 @@ function Store:destruct()
 	end
 
 	self._connections = nil
+	local actionLog = self._actionLog
+	actionLog[1] = nil
+	actionLog[2] = nil
+	actionLog[3] = nil
+	self._actionLogCount = 0
 	storesPendingFlush[self] = nil
 end
 
@@ -237,6 +244,11 @@ function Store:flush()
 	-- which case self._lastState will be set to the most recent self._state,
 	-- unless we cache this value first
 	local state = self._state
+
+	if self._flushHandler == self._defaultFlushHandler and #self.changed._listeners == 0 then
+		self._lastState = state
+		return
+	end
 
 	-- If a changed listener yields, *very* surprising bugs can ensue.
 	-- Because of that, changed listeners cannot yield.
