@@ -6,46 +6,45 @@
 ]]
 local __DEV__ = _G.__DEV__
 
-local _, FFlagRoduxRemoveConnectTraceback = xpcall(function()
-	return game:DefineFastFlag("RoduxRemoveConnectTraceback", false)
-end, function()
-	return true
-end)
-
-local function immutableAppend(list, ...)
-	local new = {}
-	local len = #list
-
-	for key = 1, len do
-		new[key] = list[key]
-	end
-
-	for i = 1, select("#", ...) do
-		new[len + i] = select(i, ...)
-	end
-
-	return new
-end
-
-local function immutableRemoveValue(list, removeValue)
-	local new = {}
-
-	for i = 1, #list do
-		if list[i] ~= removeValue then
-			table.insert(new, list[i])
-		end
-	end
-
-	return new
-end
+local COMPACT_THRESHOLD = 32
+local createTable = table.create
 
 local Signal = {}
 
 Signal.__index = Signal
 
+local function compactListeners(self)
+	local list = self._listeners
+	local total = #list
+	local liveCount = total - self._deadCount
+
+	if liveCount <= 0 then
+		self._listeners = {}
+		self._deadCount = 0
+		return
+	end
+
+	-- Allocate a new compacted array rather than shifting in-place so any
+	-- active Signal:fire() holding a reference to the previous array continues
+	-- iterating safely without skipping or double-firing listeners.
+	local newList = createTable and createTable(liveCount) or {}
+	local writeIndex = 0
+	for i = 1, total do
+		local listener = list[i]
+		if not listener.disconnected then
+			writeIndex = writeIndex + 1
+			newList[writeIndex] = listener
+		end
+	end
+
+	self._listeners = newList
+	self._deadCount = 0
+end
+
 function Signal.new(store)
 	local self = {
 		_listeners = {},
+		_deadCount = 0,
 		_store = store,
 	}
 
@@ -74,11 +73,12 @@ function Signal:connect(callback)
 		disconnectTraceback = nil,
 	}
 
-	if not FFlagRoduxRemoveConnectTraceback or __DEV__ then
+	if __DEV__ then
 		listener.connectTraceback = debug.traceback()
 	end
 
-	self._listeners = immutableAppend(self._listeners, listener)
+	local list = self._listeners
+	list[#list + 1] = listener
 
 	local function disconnect()
 		if listener.disconnected then
@@ -94,11 +94,22 @@ function Signal:connect(callback)
 			error("You may not unsubscribe from a store listener while the reducer is executing.")
 		end
 
-		if not FFlagRoduxRemoveConnectTraceback or __DEV__ then
+		if __DEV__ then
 			listener.disconnectTraceback = debug.traceback()
 		end
+
 		listener.disconnected = true
-		self._listeners = immutableRemoveValue(self._listeners, listener)
+
+		local deadCount = self._deadCount + 1
+		self._deadCount = deadCount
+
+		local total = #self._listeners
+		if deadCount == total then
+			self._listeners = {}
+			self._deadCount = 0
+		elseif deadCount >= COMPACT_THRESHOLD and deadCount * 2 >= total then
+			compactListeners(self)
+		end
 	end
 
 	return {
@@ -107,10 +118,18 @@ function Signal:connect(callback)
 end
 
 function Signal:fire(...)
-	for _, listener in ipairs(self._listeners) do
+	local list = self._listeners
+	local count = #list
+
+	for i = 1, count do
+		local listener = list[i]
 		if not listener.disconnected then
 			listener.callback(...)
 		end
+	end
+
+	if self._deadCount > 0 then
+		compactListeners(self)
 	end
 end
 

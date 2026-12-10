@@ -163,4 +163,86 @@ return function()
 			signal:fire()
 		end).to.throw()
 	end)
+
+	it("should not fire listeners connected during fire", function()
+		local signal = Signal.new()
+		local countA = 0
+		local countB = 0
+
+		signal:connect(function()
+			countA = countA + 1
+			signal:connect(function()
+				countB = countB + 1
+			end)
+		end)
+
+		signal:fire()
+		expect(countA).to.equal(1)
+		expect(countB).to.equal(0)
+
+		signal:fire()
+		expect(countA).to.equal(2)
+		expect(countB).to.equal(1)
+	end)
+
+	it("should preserve order and compact listeners across many disconnects", function()
+		local signal = Signal.new()
+		local connections = {}
+		local fired = {}
+
+		for i = 1, 80 do
+			connections[i] = signal:connect(function()
+				table.insert(fired, i)
+			end)
+		end
+
+		for i = 1, 80 do
+			if i % 2 == 0 then
+				connections[i]:disconnect()
+			end
+		end
+
+		signal:fire()
+		expect(#fired).to.equal(40)
+		for idx = 1, 40 do
+			expect(fired[idx]).to.equal(idx * 2 - 1)
+		end
+		expect(#signal._listeners).to.equal(40)
+
+		for i = 1, 80 do
+			if i % 2 == 1 then
+				connections[i]:disconnect()
+			end
+		end
+
+		expect(#signal._listeners).to.equal(0)
+	end)
+
+	it("should handle mid-fire compaction without skipping or double-firing listeners", function()
+		local signal = Signal.new()
+		local connections = {}
+		local fired = {}
+
+		-- Disconnect enough listeners during the first callback to trigger compaction mid-fire
+		connections[1] = signal:connect(function()
+			table.insert(fired, 1)
+			for i = 2, 41 do
+				connections[i]:disconnect()
+			end
+		end)
+
+		for i = 2, 60 do
+			connections[i] = signal:connect(function()
+				table.insert(fired, i)
+			end)
+		end
+
+		signal:fire()
+
+		expect(#fired).to.equal(20)
+		expect(fired[1]).to.equal(1)
+		for idx = 2, 20 do
+			expect(fired[idx]).to.equal(idx + 40)
+		end
+	end)
 end

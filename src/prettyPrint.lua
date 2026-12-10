@@ -1,33 +1,62 @@
 local indent = "    "
+local indentCache = { [0] = "" }
 
-local function prettyPrint(value, indentLevel)
-	indentLevel = indentLevel or 0
-	local output = {}
+local function getIndent(level)
+	local cached = indentCache[level]
+	if cached == nil then
+		cached = string.rep(indent, level)
+		indentCache[level] = cached
+	end
+	return cached
+end
 
-	if typeof(value) == "table" then
-		table.insert(output, "{\n")
+local function prettyPrintInto(value, indentLevel, output, n)
+	local valueType = typeof(value)
+
+	if valueType == "table" then
+		local childIndent = getIndent(indentLevel + 1)
+		n = n + 1
+		output[n] = "{\n"
 
 		for tableKey, tableValue in pairs(value) do
-			table.insert(output, indent:rep(indentLevel + 1))
-			table.insert(output, tostring(tableKey))
-			table.insert(output, " = ")
+			n = n + 1
+			output[n] = childIndent
+			n = n + 1
+			output[n] = tostring(tableKey)
+			n = n + 1
+			output[n] = " = "
 
-			table.insert(output, prettyPrint(tableValue, indentLevel + 1))
-			table.insert(output, "\n")
+			n = prettyPrintInto(tableValue, indentLevel + 1, output, n)
+			n = n + 1
+			output[n] = "\n"
 		end
 
-		table.insert(output, indent:rep(indentLevel))
-		table.insert(output, "}")
-	elseif typeof(value) == "string" then
-		table.insert(output, string.format("%q", value))
-		table.insert(output, " (string)")
+		n = n + 1
+		output[n] = getIndent(indentLevel)
+		n = n + 1
+		output[n] = "}"
+	elseif valueType == "string" then
+		n = n + 1
+		output[n] = string.format("%q", value)
+		n = n + 1
+		output[n] = " (string)"
 	else
-		table.insert(output, tostring(value))
-		table.insert(output, " (")
-		table.insert(output, typeof(value))
-		table.insert(output, ")")
+		n = n + 1
+		output[n] = tostring(value)
+		n = n + 1
+		output[n] = " ("
+		n = n + 1
+		output[n] = valueType
+		n = n + 1
+		output[n] = ")"
 	end
 
+	return n
+end
+
+local function prettyPrint(value, indentLevel)
+	local output = {}
+	prettyPrintInto(value, indentLevel or 0, output, 0)
 	return table.concat(output, "")
 end
 

@@ -53,4 +53,35 @@ return function()
 		expect(err:find("foo")).to.be.ok()
 		expect(err:find("NoYield.spec")).to.be.ok()
 	end)
+
+	it("should support re-entrant calls and recover after errors or yields", function()
+		local function inner(x, y, z)
+			return x + y + z
+		end
+
+		local function outer(a)
+			return NoYield(inner, a, 2, 3), "done"
+		end
+
+		local sum, tag = NoYield(outer, 10)
+		expect(sum).to.equal(15)
+		expect(tag).to.equal("done")
+
+		-- Error and yield should not poison subsequent pooled calls
+		local okErr = pcall(NoYield, function()
+			error("boom")
+		end)
+		expect(okErr).to.equal(false)
+
+		local okYield = pcall(NoYield, function()
+			wait()
+		end)
+		expect(okYield).to.equal(false)
+
+		local okAfter, res = pcall(NoYield, function(v)
+			return v * 2
+		end, 21)
+		expect(okAfter).to.equal(true)
+		expect(res).to.equal(42)
+	end)
 end

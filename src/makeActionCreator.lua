@@ -9,15 +9,17 @@ local function makeActionCreator(name, fn)
 	return setmetatable({
 		name = name,
 	}, {
-		__call = function(self, ...)
+		__call = function(_self, ...)
 			local result = fn(...)
 
-			assert(type(result) == "table", "Invalid action: An action creator must return a table")
+			if type(result) ~= "table" then
+				error("Invalid action: An action creator must return a table", 2)
+			end
 
 			result.type = name
 
 			return result
-		end
+		end,
 	})
 end
 
