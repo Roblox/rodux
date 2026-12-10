@@ -283,8 +283,9 @@ return function()
 
 		connectAndDisconnect()
 
-		if pcall(collectgarbage, "collect") then
-			collectgarbage("collect")
+		local gc: any = collectgarbage
+		if pcall(gc, "collect") then
+			pcall(gc, "collect")
 			expect(weakRef.payload).to.equal(nil)
 		end
 	end)

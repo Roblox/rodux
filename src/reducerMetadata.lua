@@ -11,7 +11,7 @@
 ]]
 
 local reducerMetadata = {
-	map = setmetatable({}, { __mode = "k" }) :: { [any]: any },
+	map = (setmetatable({}, { __mode = "k" }) :: any) :: { [any]: any },
 	NIL_INITIAL_MT = {},
 	COMBINED_MT = {},
 }
