@@ -18,9 +18,11 @@ local function makeActionCreator<Type, Payload, Args...>(name: Type, fn: (Args..
 		name = name,
 	}, {
 		__call = function(_self: any, ...: Args...): Payload & Action<Type>
-			local result = fn(...)
+			local result: any = fn(...)
 
-			assert(type(result) == "table", "Invalid action: An action creator must return a table")
+			if type(result) ~= "table" then
+				error("Invalid action: An action creator must return a table", 2)
+			end
 
 			result.type = name
 

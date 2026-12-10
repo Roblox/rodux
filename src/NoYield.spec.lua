@@ -79,4 +79,37 @@ return function()
 		expect(err:find("errored with an error object")).to.be.ok()
 		expect(err:find("NoYield.spec")).to.be.ok()
 	end)
+
+	it("should support re-entrant calls and 3+ arguments", function()
+		local function inner(a, b, c)
+			return a + b + c, "inner"
+		end
+
+		local function outer(x, y, z)
+			local sum, tag = NoYield(inner, x, y, z)
+			return sum * 2, tag
+		end
+
+		local doubled, tag = NoYield(outer, 1, 2, 3)
+		expect(doubled).to.equal(12)
+		expect(tag).to.equal("inner")
+	end)
+
+	it("should recover cleanly after yielding or erroring across pooled calls", function()
+		local okYield = pcall(NoYield, function()
+			wait()
+		end)
+		expect(okYield).to.equal(false)
+
+		local okErr = pcall(NoYield, function()
+			error("boom")
+		end)
+		expect(okErr).to.equal(false)
+
+		local a, b = NoYield(function(x)
+			return x + 1, "ok"
+		end, 41)
+		expect(a).to.equal(42)
+		expect(b).to.equal("ok")
+	end)
 end

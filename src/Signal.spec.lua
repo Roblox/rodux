@@ -163,4 +163,106 @@ return function()
 			signal:fire()
 		end).to.throw()
 	end)
+
+	it("should not fire listeners connected during fire until the next fire", function()
+		local signal = Signal.new()
+		local lateCount = 0
+
+		signal:connect(function()
+			signal:connect(function()
+				lateCount = lateCount + 1
+			end)
+		end)
+
+		signal:fire()
+		expect(lateCount).to.equal(0)
+
+		signal:fire()
+		expect(lateCount).to.equal(1)
+	end)
+
+	it("should handle nested fire with mid-event connect and disconnect", function()
+		local signal = Signal.new()
+		local events = {}
+		local firedNested = false
+
+		local connA
+		connA = signal:connect(function()
+			table.insert(events, "A")
+			if not firedNested then
+				firedNested = true
+				connA:disconnect()
+				signal:connect(function()
+					table.insert(events, "C")
+				end)
+				signal:fire()
+			end
+		end)
+
+		signal:connect(function()
+			table.insert(events, "B")
+		end)
+
+		signal:fire()
+
+		expect(#events).to.equal(4)
+		expect(events[1]).to.equal("A")
+		expect(events[2]).to.equal("B")
+		expect(events[3]).to.equal("C")
+		expect(events[4]).to.equal("B")
+	end)
+
+	it("should compact disconnected listeners and empty _listeners when all disconnect", function()
+		local signal = Signal.new()
+		local connections = {}
+		local callCount = 0
+
+		for i = 1, 80 do
+			connections[i] = signal:connect(function()
+				callCount = callCount + 1
+			end)
+		end
+
+		for i = 1, 50 do
+			connections[i]:disconnect()
+		end
+
+		-- Compaction triggered at 40 dead listeners (50% of 80), leaving 40 entries
+		-- with 10 newly dead until the next compaction or fire.
+		expect(#signal._listeners).to.equal(40)
+
+		signal:fire()
+		expect(callCount).to.equal(30)
+		expect(#signal._listeners).to.equal(30)
+
+		for i = 51, 80 do
+			connections[i]:disconnect()
+		end
+
+		expect(#signal._listeners).to.equal(0)
+	end)
+
+	it("should remain usable after a listener throws", function()
+		local signal = Signal.new()
+		local shouldThrow = true
+		local afterCount = 0
+
+		signal:connect(function()
+			if shouldThrow then
+				error("boom")
+			end
+		end)
+
+		signal:connect(function()
+			afterCount = afterCount + 1
+		end)
+
+		expect(function()
+			signal:fire()
+		end).to.throw()
+
+		shouldThrow = false
+		signal:fire()
+		expect(afterCount).to.equal(1)
+	end)
 end
