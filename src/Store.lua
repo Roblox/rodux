@@ -3,9 +3,7 @@ local RunService = game:GetService("RunService")
 local Signal = require(script.Parent.Signal)
 local NoYield = require(script.Parent.NoYield)
 
-local __DEV__ = _G.__DEV__
 local ACTION_LOG_LENGTH = 3
-local WEAK_VALUE_MT = { __mode = "v" }
 
 local rethrowErrorReporter = {
 	reportReducerError = function(prevState, action, errorResult)
@@ -63,20 +61,16 @@ function Store.new(reducer, initialState, middlewares, errorReporter, devtools)
 	end
 
 	local self = {}
-	if devtools ~= nil or __DEV__ then
-		self._source = string.match(debug.traceback(), "^.-\n(.-)\n")
-	end
+	self._source = string.match(debug.traceback(), "^.-\n(.-)\n")
 	self._errorReporter = errorReporter or rethrowErrorReporter
 	self._isDispatching = false
 	self._lastState = nil
 	self.changed = Signal.new(self)
 
 	self._reducer = reducer
-	local defaultFlushHandler = function(state)
+	self._flushHandler = function(state)
 		self.changed:fire(state, self._lastState)
 	end
-	self._defaultFlushHandler = defaultFlushHandler
-	self._flushHandler = defaultFlushHandler
 
 	if devtools then
 		self._devtools = devtools
@@ -90,7 +84,6 @@ function Store.new(reducer, initialState, middlewares, errorReporter, devtools)
 		type = "@@INIT",
 	}
 	self._actionLog = { initAction }
-	self._actionLogCount = 1
 	local ok, result = xpcall(function()
 		self._state = self._reducer(initialState, initAction)
 	end, tracebackReporter)
@@ -108,7 +101,7 @@ function Store.new(reducer, initialState, middlewares, errorReporter, devtools)
 
 	setmetatable(self, Store)
 
-	local weakSelf = setmetatable({ store = self }, WEAK_VALUE_MT)
+	local weakSelf = setmetatable({ store = self }, { __mode = "v" })
 	local connection
 	connection = self._flushEvent:Connect(function()
 		local store = weakSelf.store
@@ -120,10 +113,10 @@ function Store.new(reducer, initialState, middlewares, errorReporter, devtools)
 	end)
 	table.insert(self._connections, connection)
 
-	if middlewares and #middlewares > 0 then
+	if middlewares then
 		local unboundDispatch = self.dispatch
-		local dispatch = function(action)
-			return unboundDispatch(self, action)
+		local dispatch = function(...)
+			return unboundDispatch(self, ...)
 		end
 
 		for i = #middlewares, 1, -1 do
@@ -131,8 +124,8 @@ function Store.new(reducer, initialState, middlewares, errorReporter, devtools)
 			dispatch = middleware(dispatch, self)
 		end
 
-		self.dispatch = function(_self, action)
-			return dispatch(action)
+		self.dispatch = function(_self, ...)
+			return dispatch(...)
 		end
 	end
 
@@ -164,7 +157,7 @@ end
 	changes, but not necessarily on every Dispatch.
 ]]
 function Store:dispatch(action)
-	if type(action) ~= "table" then
+	if typeof(action) ~= "table" then
 		error(("Actions must be tables. " .. "Use custom middleware for %q actions."):format(typeof(action)), 2)
 	end
 
@@ -181,35 +174,29 @@ function Store:dispatch(action)
 		error("Reducers may not dispatch actions.")
 	end
 
-	self._isDispatching = true
-	local ok, result = pcall(self._reducer, self._state, action)
-	self._isDispatching = false
-
-	if ok then
-		self._state = result
+	local ok, result = pcall(function()
+		self._isDispatching = true
+		self._state = self._reducer(self._state, action)
 		self._mutatedSinceFlush = true
 		-- A destructed store never flushes, so holding it would leak it.
 		if self._connections ~= nil then
 			storesPendingFlush[self] = true
 		end
-	else
+	end)
+
+	self._isDispatching = false
+
+	if not ok then
 		self._errorReporter.reportReducerError(self._state, action, {
 			message = "Caught error in reducer",
 			thrownValue = result,
 		})
 	end
 
-	local actionLog = self._actionLog
-	local logCount = self._actionLogCount
-	if logCount < ACTION_LOG_LENGTH then
-		logCount = logCount + 1
-		self._actionLogCount = logCount
-		actionLog[logCount] = action
-	else
-		actionLog[1] = actionLog[2]
-		actionLog[2] = actionLog[3]
-		actionLog[3] = action
+	if #self._actionLog == ACTION_LOG_LENGTH then
+		table.remove(self._actionLog, 1)
 	end
+	table.insert(self._actionLog, action)
 end
 
 --[[
@@ -221,11 +208,6 @@ function Store:destruct()
 	end
 
 	self._connections = nil
-	local actionLog = self._actionLog
-	actionLog[1] = nil
-	actionLog[2] = nil
-	actionLog[3] = nil
-	self._actionLogCount = 0
 	storesPendingFlush[self] = nil
 end
 
@@ -245,16 +227,11 @@ function Store:flush()
 	-- unless we cache this value first
 	local state = self._state
 
-	if self._flushHandler == self._defaultFlushHandler and #self.changed._listeners == 0 then
-		self._lastState = state
-		return
-	end
-
-	-- If a changed listener yields, *very* surprising bugs can ensue.
-	-- Because of that, changed listeners cannot yield.
-	-- NoYield already formats the failing coroutine's traceback, so pcall
-	-- avoids allocating an extra xpcall closure on every flush.
-	local ok, errorResult = pcall(NoYield, self._flushHandler, state)
+	local ok, errorResult = xpcall(function()
+		-- If a changed listener yields, *very* surprising bugs can ensue.
+		-- Because of that, changed listeners cannot yield.
+		NoYield(self._flushHandler, state)
+	end, tracebackReporter)
 
 	if not ok then
 		self._errorReporter.reportUpdateError(self._lastState, state, self._actionLog, {

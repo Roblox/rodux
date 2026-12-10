@@ -17,7 +17,7 @@ local function resultHandler(co: thread, ok: boolean, ...)
 			-- If the error is not of type string, just assume it has some
 			-- meaningful information and rethrow it with a `tostring` so that
 			-- top-level error handlers can process it
-			error(debug.traceback(co, tostring(err)), 2)
+			error(tostring(err), 2)
 		end
 	end
 
@@ -28,7 +28,7 @@ local function resultHandler(co: thread, ok: boolean, ...)
 	return ...
 end
 
-local function NoYield(callback: any, ...)
+local function NoYield(callback, ...)
 	local co = coroutine.create(callback)
 
 	return resultHandler(co, coroutine.resume(co, ...))
