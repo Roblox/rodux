@@ -28,6 +28,7 @@ if (table :: any).clone then
 	shallowCopy = (table :: any).clone
 else
 	shallowCopy = function(t: { [any]: any }): { [any]: any }
+		-- selene: allow(manual_table_clone)
 		local copy = {}
 		for k, v in pairs(t) do
 			copy[k] = v
