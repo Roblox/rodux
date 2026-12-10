@@ -12,45 +12,40 @@ end, function()
 	return true
 end)
 
-local COMPACT_THRESHOLD = 32
-local createTable = table.create
+local function immutableAppend(list, ...)
+	local new = {}
+	local len = #list
+
+	for key = 1, len do
+		new[key] = list[key]
+	end
+
+	for i = 1, select("#", ...) do
+		new[len + i] = select(i, ...)
+	end
+
+	return new
+end
+
+local function immutableRemoveValue(list, removeValue)
+	local new = {}
+
+	for i = 1, #list do
+		if list[i] ~= removeValue then
+			table.insert(new, list[i])
+		end
+	end
+
+	return new
+end
 
 local Signal = {}
 
 Signal.__index = Signal
 
-local function compactListeners(self)
-	local list = self._listeners
-	local total = #list
-	local liveCount = total - self._deadCount
-
-	if liveCount <= 0 then
-		self._listeners = {}
-		self._deadCount = 0
-		return
-	end
-
-	-- Allocate a new compacted array rather than shifting in-place so any
-	-- active Signal:fire() holding a reference to the previous array continues
-	-- iterating safely without skipping or double-firing listeners.
-	local newList = createTable and createTable(liveCount) or {}
-	local writeIndex = 0
-	for i = 1, total do
-		local listener = list[i]
-		if listener[1] ~= nil then
-			writeIndex = writeIndex + 1
-			newList[writeIndex] = listener
-		end
-	end
-
-	self._listeners = newList
-	self._deadCount = 0
-end
-
 function Signal.new(store)
 	local self = {
 		_listeners = {},
-		_deadCount = 0,
 		_store = store,
 	}
 
@@ -60,7 +55,7 @@ function Signal.new(store)
 end
 
 function Signal:connect(callback)
-	if type(callback) ~= "function" then
+	if typeof(callback) ~= "function" then
 		error("Expected the listener to be a function.")
 	end
 
@@ -72,24 +67,25 @@ function Signal:connect(callback)
 		)
 	end
 
-	-- Compact 1-element array instead of a 4-field hash table (~3x smaller per
-	-- listener). listener[1] is cleared immediately on disconnect to release
-	-- the callback closure and its upvalues for GC before compaction.
-	local listener = { callback }
+	local listener = {
+		callback = callback,
+		disconnected = false,
+		connectTraceback = nil,
+		disconnectTraceback = nil,
+	}
 
 	if not FFlagRoduxRemoveConnectTraceback or __DEV__ then
-		listener[2] = debug.traceback()
+		listener.connectTraceback = debug.traceback()
 	end
 
-	local list = self._listeners
-	list[#list + 1] = listener
+	self._listeners = immutableAppend(self._listeners, listener)
 
 	local function disconnect()
-		if listener[1] == nil then
+		if listener.disconnected then
 			error(
 				("Listener connected at: \n%s\n" .. "was already disconnected at: \n%s\n"):format(
-					tostring(listener[2]),
-					tostring(listener[3])
+					tostring(listener.connectTraceback),
+					tostring(listener.disconnectTraceback)
 				)
 			)
 		end
@@ -99,21 +95,10 @@ function Signal:connect(callback)
 		end
 
 		if not FFlagRoduxRemoveConnectTraceback or __DEV__ then
-			listener[3] = debug.traceback()
+			listener.disconnectTraceback = debug.traceback()
 		end
-
-		listener[1] = nil
-
-		local deadCount = self._deadCount + 1
-		self._deadCount = deadCount
-
-		local total = #self._listeners
-		if deadCount == total then
-			self._listeners = {}
-			self._deadCount = 0
-		elseif deadCount >= COMPACT_THRESHOLD and deadCount * 2 >= total then
-			compactListeners(self)
-		end
+		listener.disconnected = true
+		self._listeners = immutableRemoveValue(self._listeners, listener)
 	end
 
 	return {
@@ -122,21 +107,10 @@ function Signal:connect(callback)
 end
 
 function Signal:fire(...)
-	local list = self._listeners
-	local count = #list
-	if count == 0 then
-		return
-	end
-
-	for i = 1, count do
-		local callback = list[i][1]
-		if callback ~= nil then
-			callback(...)
+	for _, listener in ipairs(self._listeners) do
+		if not listener.disconnected then
+			listener.callback(...)
 		end
-	end
-
-	if self._deadCount > 0 then
-		compactListeners(self)
 	end
 end
 

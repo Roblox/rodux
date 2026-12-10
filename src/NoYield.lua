@@ -12,11 +12,7 @@
 local function resultHandler(co, ok, ...)
 	if not ok then
 		local message = (...)
-		if typeof(message) == "string" then
-			error(debug.traceback(co, message), 2)
-		else
-			error(debug.traceback(co, tostring(message)), 2)
-		end
+		error(debug.traceback(co, message), 2)
 	end
 
 	if coroutine.status(co) ~= "dead" then
