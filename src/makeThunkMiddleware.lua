@@ -23,7 +23,7 @@ local function makeThunkMiddleware(extraArgument)
 	local function thunkMiddleware(nextDispatch, store)
 		if XPCALL_SUPPORTS_ARGS then
 			return function(action)
-				if typeof(action) == "function" then
+				if type(action) == "function" then
 					local ok, result = xpcall(action, tracebackReporter, store, extraArgument)
 
 					if not ok then
@@ -43,7 +43,7 @@ local function makeThunkMiddleware(extraArgument)
 		end
 
 		return function(action)
-			if typeof(action) == "function" then
+			if type(action) == "function" then
 				local ok, result = xpcall(function()
 					return action(store, extraArgument)
 				end, tracebackReporter)

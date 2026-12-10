@@ -2,6 +2,13 @@
 	Create a composite reducer from a map of keys and sub-reducers.
 ]]
 local reducerMetadata = require(script.Parent.reducerMetadata)
+local metadataMap = reducerMetadata.map
+local NIL_INITIAL_MT = reducerMetadata.NIL_INITIAL_MT
+local COMBINED_MT = reducerMetadata.COMBINED_MT
+
+local INIT_LEAF_NIL = 0
+local INIT_LEAF_NON_NIL = 1
+local INIT_COMBINED = 2
 
 local shallowCopy
 if table.clone then
@@ -16,68 +23,76 @@ else
 	end
 end
 
-local WEAK_KEYS_MT = { __mode = "k" }
+local WEAK_VALUES_MT = { __mode = "v" }
 
 local function combineReducers(map)
 	local allKeys = {}
 	local allReducers = {}
-	local allStaticNeedsNonNil = {}
-	local allChildInitializedStates = {}
+	local allInitKind = {}
+	local allChildLastInit = nil
 	local allCount = 0
 
-	local dynamicKeys = {}
-	local dynamicReducers = {}
+	local dynamicKeys = nil
+	local dynamicReducers = nil
 	local dynamicCount = 0
 
+	-- Maps actionType -> either a single integer child index (common case:
+	-- 0 extra tables allocated) or a flat array of child indices when multiple
+	-- sub-reducers handle the same actionType.
 	local byAction = {}
-	local handledActionTypes = {}
 
 	for key, reducer in pairs(map) do
 		allCount = allCount + 1
 		allKeys[allCount] = key
 		allReducers[allCount] = reducer
 
-		local meta = reducerMetadata[reducer]
+		local meta = metadataMap[reducer]
 		if meta ~= nil then
-			local childInitStates = meta.initializedStates
-			allStaticNeedsNonNil[allCount] = not meta.initialStateIsNil
-			if childInitStates ~= nil then
-				allChildInitializedStates[allCount] = childInitStates
-			end
-			for actionType in pairs(meta.handlers) do
-				handledActionTypes[actionType] = true
-				local bucket = byAction[actionType]
-				if bucket == nil then
-					bucket = {
-						keys = {},
-						reducers = {},
-						initialStateIsNil = {},
-						childInitializedStates = {},
-						count = 0,
-					}
-					byAction[actionType] = bucket
+			local mt = getmetatable(meta)
+			local handlers
+			local kind
+			if mt == COMBINED_MT then
+				handlers = meta[1]
+				kind = INIT_COMBINED
+				if allChildLastInit == nil then
+					allChildLastInit = {}
 				end
-				local nextIndex = bucket.count + 1
-				bucket.count = nextIndex
-				bucket.keys[nextIndex] = key
-				bucket.reducers[nextIndex] = reducer
-				bucket.initialStateIsNil[nextIndex] = meta.initialStateIsNil
-				if childInitStates ~= nil then
-					bucket.childInitializedStates[nextIndex] = childInitStates
+				allChildLastInit[allCount] = meta[2]
+			elseif mt == NIL_INITIAL_MT then
+				handlers = meta[1]
+				kind = INIT_LEAF_NIL
+			else
+				handlers = meta
+				kind = INIT_LEAF_NON_NIL
+			end
+			allInitKind[allCount] = kind
+
+			for actionType in pairs(handlers) do
+				local existing = byAction[actionType]
+				if existing == nil then
+					byAction[actionType] = allCount
+				elseif type(existing) == "number" then
+					byAction[actionType] = { existing, allCount }
+				else
+					existing[#existing + 1] = allCount
 				end
 			end
 		else
-			allStaticNeedsNonNil[allCount] = false
+			allInitKind[allCount] = INIT_LEAF_NIL
 			dynamicCount = dynamicCount + 1
+			if dynamicKeys == nil then
+				dynamicKeys = {}
+				dynamicReducers = {}
+			end
 			dynamicKeys[dynamicCount] = key
 			dynamicReducers[dynamicCount] = reducer
 		end
 	end
 
-	-- Tracks state tables returned by this combined reducer whose static
-	-- sub-reducers all hold non-nil values (or have nil initialState), so
-	-- unhandled static sub-reducers can be safely skipped on subsequent dispatches.
-	local initializedStates = setmetatable({}, WEAK_KEYS_MT)
+	-- 1-slot weak-value array caching the most recently initialized state table:
+	-- O(1) array-index check with zero hash lookup, zero growth across dispatches,
+	-- and weak reference so state can always be garbage collected.
+	local lastInit = setmetatable({}, WEAK_VALUES_MT)
 
 	local combined = function(state, action)
 		if state == nil then
@@ -88,53 +103,80 @@ local function combineReducers(map)
 				local key = allKeys[i]
 				local nextSlice = allReducers[i](nil, action)
 				newState[key] = nextSlice
-				if nextSlice == nil then
-					if allStaticNeedsNonNil[i] then
+
+				local kind = allInitKind[i]
+				if kind == INIT_LEAF_NON_NIL then
+					if nextSlice == nil then
 						allStaticInitialized = false
 					end
-				else
-					local childInit = allChildInitializedStates[i]
-					if childInit and not childInit[nextSlice] then
+				elseif kind == INIT_COMBINED then
+					if nextSlice == nil or allChildLastInit[i][1] ~= nextSlice then
 						allStaticInitialized = false
 					end
 				end
 			end
 
 			if allStaticInitialized then
-				initializedStates[newState] = true
+				lastInit[1] = newState
 			end
 
 			return newState
 		end
 
-		if initializedStates[state] then
+		if lastInit[1] == state then
+			local entry = type(action) == "table" and byAction[action.type] or nil
+
+			if entry == nil and dynamicCount == 0 then
+				return state
+			end
+
 			local newState = nil
 			local allStaticInitialized = true
 
-			local bucket = byAction[action.type]
-			if bucket ~= nil then
-				local bKeys = bucket.keys
-				local bReducers = bucket.reducers
-				local bInitialNil = bucket.initialStateIsNil
-				local bChildInit = bucket.childInitializedStates
-				for i = 1, bucket.count do
-					local key = bKeys[i]
+			if entry ~= nil then
+				if type(entry) == "number" then
+					local key = allKeys[entry]
 					local prevSlice = state[key]
-					local nextSlice = bReducers[i](prevSlice, action)
+					local nextSlice = allReducers[entry](prevSlice, action)
+
 					if nextSlice ~= prevSlice then
-						if newState == nil then
-							newState = shallowCopy(state)
-						end
+						newState = shallowCopy(state)
 						newState[key] = nextSlice
 					end
-					if nextSlice == nil then
-						if not bInitialNil[i] then
+
+					local kind = allInitKind[entry]
+					if kind == INIT_LEAF_NON_NIL then
+						if nextSlice == nil then
 							allStaticInitialized = false
 						end
-					else
-						local childInit = bChildInit[i]
-						if childInit and not childInit[nextSlice] then
+					elseif kind == INIT_COMBINED then
+						if nextSlice == nil or allChildLastInit[entry][1] ~= nextSlice then
 							allStaticInitialized = false
+						end
+					end
+				else
+					for i = 1, #entry do
+						local idx = entry[i]
+						local key = allKeys[idx]
+						local prevSlice = state[key]
+						local nextSlice = allReducers[idx](prevSlice, action)
+
+						if nextSlice ~= prevSlice then
+							if newState == nil then
+								newState = shallowCopy(state)
+							end
+							newState[key] = nextSlice
+						end
+
+						local kind = allInitKind[idx]
+						if kind == INIT_LEAF_NON_NIL then
+							if nextSlice == nil then
+								allStaticInitialized = false
+							end
+						elseif kind == INIT_COMBINED then
+							if nextSlice == nil or allChildLastInit[idx][1] ~= nextSlice then
+								allStaticInitialized = false
+							end
 						end
 					end
 				end
@@ -154,7 +196,7 @@ local function combineReducers(map)
 
 			if newState ~= nil then
 				if allStaticInitialized then
-					initializedStates[newState] = true
+					lastInit[1] = newState
 				end
 				return newState
 			end
@@ -171,33 +213,34 @@ local function combineReducers(map)
 			local key = allKeys[i]
 			local nextSlice = allReducers[i](state[key], action)
 			newState[key] = nextSlice
-			if nextSlice == nil then
-				if allStaticNeedsNonNil[i] then
+
+			local kind = allInitKind[i]
+			if kind == INIT_LEAF_NON_NIL then
+				if nextSlice == nil then
 					allStaticInitialized = false
 				end
-			else
-				local childInit = allChildInitializedStates[i]
-				if childInit and not childInit[nextSlice] then
+			elseif kind == INIT_COMBINED then
+				if nextSlice == nil or allChildLastInit[i][1] ~= nextSlice then
 					allStaticInitialized = false
 				end
 			end
 		end
 
 		if allStaticInitialized then
-			initializedStates[newState] = true
+			lastInit[1] = newState
 		end
 
 		return newState
 	end
 
 	-- Propagate static action metadata up to parent combineReducers when every
-	-- child in this subtree is static.
+	-- child in this subtree is static. byAction's keys are the exact set of
+	-- handled action types, avoiding an extra handledActionTypes table.
 	if dynamicCount == 0 then
-		reducerMetadata[combined] = {
-			handlers = handledActionTypes,
-			initialStateIsNil = false,
-			initializedStates = initializedStates,
-		}
+		metadataMap[combined] = setmetatable({
+			byAction,
+			lastInit,
+		}, COMBINED_MT)
 	end
 
 	return combined

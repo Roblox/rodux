@@ -189,4 +189,71 @@ return function()
 		local state1 = reducer(state0, { type = "DynamicAction" })
 		expect(state1.count).to.equal(2)
 	end)
+
+	it("should support multiple static reducers handling the same action and nil initialState", function()
+		local createReducer = require(script.Parent.createReducer)
+
+		local reducer = combineReducers({
+			a = createReducer(0, {
+				Shared = function(state, action)
+					return state + action.delta
+				end,
+			}),
+			b = createReducer(10, {
+				Shared = function(state, action)
+					return state + action.delta * 2
+				end,
+			}),
+			cursor = createReducer(nil, {
+				SetCursor = function(_state, action)
+					return action.cursor
+				end,
+				Shared = function(state)
+					return state
+				end,
+			}),
+		})
+
+		local state0 = reducer(nil, { type = "@@INIT" })
+		expect(state0.a).to.equal(0)
+		expect(state0.b).to.equal(10)
+		expect(state0.cursor).to.equal(nil)
+
+		-- Unhandled action preserves state reference even with nil-initial slice
+		local state1 = reducer(state0, { type = "Other" })
+		expect(state1).to.equal(state0)
+
+		-- Multi-target action updates all matching slices
+		local state2 = reducer(state1, { type = "Shared", delta = 3 })
+		expect(state2.a).to.equal(3)
+		expect(state2.b).to.equal(16)
+		expect(state2.cursor).to.equal(nil)
+
+		-- Nil-initial slice transitions to non-nil and back to nil cleanly
+		local state3 = reducer(state2, { type = "SetCursor", cursor = "page2" })
+		expect(state3.cursor).to.equal("page2")
+		expect(state3.a).to.equal(3)
+
+		local state4 = reducer(state3, { type = "SetCursor", cursor = nil })
+		expect(state4.cursor).to.equal(nil)
+
+		-- Subsequent unhandled action still takes fast path and preserves state identity
+		local state5 = reducer(state4, { type = "Other" })
+		expect(state5).to.equal(state4)
+	end)
+
+	it("should handle nil or non-table actions passed directly to combined reducer", function()
+		local calls = 0
+		local reducer = combineReducers({
+			dyn = function(state, _action)
+				calls = calls + 1
+				return state or 1
+			end,
+		})
+
+		local state0 = reducer(nil, { type = "@@INIT" })
+		local state1 = reducer(state0, nil)
+		expect(state1).to.equal(state0)
+		expect(calls).to.equal(2)
+	end)
 end

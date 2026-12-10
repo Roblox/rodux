@@ -6,6 +6,12 @@
 ]]
 local __DEV__ = _G.__DEV__
 
+local _, FFlagRoduxRemoveConnectTraceback = xpcall(function()
+	return game:DefineFastFlag("RoduxRemoveConnectTraceback", false)
+end, function()
+	return true
+end)
+
 local COMPACT_THRESHOLD = 32
 local createTable = table.create
 
@@ -31,7 +37,7 @@ local function compactListeners(self)
 	local writeIndex = 0
 	for i = 1, total do
 		local listener = list[i]
-		if not listener.disconnected then
+		if listener[1] ~= nil then
 			writeIndex = writeIndex + 1
 			newList[writeIndex] = listener
 		end
@@ -54,7 +60,7 @@ function Signal.new(store)
 end
 
 function Signal:connect(callback)
-	if typeof(callback) ~= "function" then
+	if type(callback) ~= "function" then
 		error("Expected the listener to be a function.")
 	end
 
@@ -66,26 +72,24 @@ function Signal:connect(callback)
 		)
 	end
 
-	local listener = {
-		callback = callback,
-		disconnected = false,
-		connectTraceback = nil,
-		disconnectTraceback = nil,
-	}
+	-- Compact 1-element array instead of a 4-field hash table (~3x smaller per
+	-- listener). listener[1] is cleared immediately on disconnect to release
+	-- the callback closure and its upvalues for GC before compaction.
+	local listener = { callback }
 
-	if __DEV__ then
-		listener.connectTraceback = debug.traceback()
+	if not FFlagRoduxRemoveConnectTraceback or __DEV__ then
+		listener[2] = debug.traceback()
 	end
 
 	local list = self._listeners
 	list[#list + 1] = listener
 
 	local function disconnect()
-		if listener.disconnected then
+		if listener[1] == nil then
 			error(
 				("Listener connected at: \n%s\n" .. "was already disconnected at: \n%s\n"):format(
-					tostring(listener.connectTraceback),
-					tostring(listener.disconnectTraceback)
+					tostring(listener[2]),
+					tostring(listener[3])
 				)
 			)
 		end
@@ -94,11 +98,11 @@ function Signal:connect(callback)
 			error("You may not unsubscribe from a store listener while the reducer is executing.")
 		end
 
-		if __DEV__ then
-			listener.disconnectTraceback = debug.traceback()
+		if not FFlagRoduxRemoveConnectTraceback or __DEV__ then
+			listener[3] = debug.traceback()
 		end
 
-		listener.disconnected = true
+		listener[1] = nil
 
 		local deadCount = self._deadCount + 1
 		self._deadCount = deadCount
@@ -120,11 +124,14 @@ end
 function Signal:fire(...)
 	local list = self._listeners
 	local count = #list
+	if count == 0 then
+		return
+	end
 
 	for i = 1, count do
-		local listener = list[i]
-		if not listener.disconnected then
-			listener.callback(...)
+		local callback = list[i][1]
+		if callback ~= nil then
+			callback(...)
 		end
 	end
 

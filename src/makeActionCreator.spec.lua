@@ -66,4 +66,23 @@ return function()
 			makeActionCreator("foo", {})
 		end).to.throw()
 	end)
+
+	it("should keep independent creators isolated when sharing metatable", function()
+		local ActionA = makeActionCreator("A", function(x)
+			return { a = x }
+		end)
+		local ActionB = makeActionCreator("B", function(y)
+			return { b = y }
+		end)
+
+		local a = ActionA(1)
+		local b = ActionB(2)
+
+		expect(ActionA.name).to.equal("A")
+		expect(ActionB.name).to.equal("B")
+		expect(a.type).to.equal("A")
+		expect(a.a).to.equal(1)
+		expect(b.type).to.equal("B")
+		expect(b.b).to.equal(2)
+	end)
 end
